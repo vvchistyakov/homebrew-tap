@@ -31,7 +31,7 @@ gh workflow run update.yml                           # look for new versions now
 - `bump-formula-pr` updates a single `url`/`sha256` pair. A formula with separate archives per architecture needs its own bump logic.
 - A failed bump is only a warning, because upstream may attach archives some time after the release. The next run retries.
 - A closed pull request means "skip this version"; a newer version closes the older open pull request.
-- Pull requests opened with `GITHUB_TOKEN` do not start CI, so `update.yml` dispatches `test.yml` on the branch. Keep its `workflow_dispatch` trigger.
+- Pull requests opened with `GITHUB_TOKEN` do not start CI, so `update.yml` dispatches `test.yml` on the branch. GitHub does not attach that run to the pull request, so the `report` job publishes the result as a commit status named `test`, the check that `main` requires. The separate `pull_request` run of a bot pull request stays in `action_required`; ignore it.
 - The repository setting "Allow GitHub Actions to create and approve pull requests" must be on.
 
 `.github/workflows/test.yml` lints, audits, installs and tests every formula on an Apple silicon runner.
