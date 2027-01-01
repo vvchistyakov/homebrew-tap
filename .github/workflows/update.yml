@@ -1,0 +1,68 @@
+name: Update formulae
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update
+
+jobs:
+  update:
+    runs-on: macos-latest
+    steps:
+      - name: Open a pull request for each outdated formula
+        env:
+          TAP: vvchistyakov/tap
+          GH_TOKEN: ${{ github.token }}
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          brew tap "$TAP"
+          brew trust --tap "$TAP"
+          cd "$(brew --repository "$TAP")"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+
+          report=$(brew livecheck --tap "$TAP" --formula --newer-only --json)
+          jq . <<<"$report"
+          outdated=$(jq -r '.[] | select(.version.outdated) | [.formula, .version.latest] | @tsv' <<<"$report")
+
+          while IFS=$'\t' read -r name version; do
+            [[ -n "$name" ]] || continue
+            name=${name##*/}
+            branch="bump/$name/$version"
+
+            # Closed pull requests count too: closing one skips that version.
+            if [[ -n "$(gh pr list -R "$GITHUB_REPOSITORY" --state all --head "$branch" --json number --jq '.[].number')" ]]; then
+              echo "$name $version: pull request already exists"
+              continue
+            fi
+
+            git checkout -q -B "$branch" origin/main
+            # Archives may be attached some time after the release: retry on the next run.
+            if ! brew bump-formula-pr --write-only --no-audit --version="$version" "$TAP/$name" </dev/null; then
+              echo "::warning::$name $version: bump failed, will retry on the next run"
+              git reset -q --hard
+              continue
+            fi
+            git commit -am "$name $version"
+            git push --force origin "$branch"
+
+            old=$(gh pr list -R "$GITHUB_REPOSITORY" --state open --json number,headRefName \
+              --jq ".[] | select(.headRefName | startswith(\"bump/$name/\")) | .number")
+            gh pr create -R "$GITHUB_REPOSITORY" --base main --head "$branch" \
+              --title "$name $version" --body "Automated version bump."
+            # Pull requests opened with GITHUB_TOKEN do not start CI, so start it explicitly.
+            gh workflow run test.yml -R "$GITHUB_REPOSITORY" --ref "$branch"
+            for number in $old; do
+              gh pr close "$number" -R "$GITHUB_REPOSITORY" --delete-branch --comment "Superseded by $version."
+            done
+          done <<<"$outdated"

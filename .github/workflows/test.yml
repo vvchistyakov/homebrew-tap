@@ -1,0 +1,35 @@
+name: Test formulae
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Used by update.yml for the pull requests it opens.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint, install and test all formulae
+        env:
+          TAP: vvchistyakov/tap
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Tap the checked-out revision, not the published one.
+          git checkout -q -B main
+          brew tap "$TAP" "$GITHUB_WORKSPACE"
+          brew trust --tap "$TAP"
+
+          brew style "$TAP"
+          for file in Formula/*.rb; do
+            formula="$TAP/$(basename "$file" .rb)"
+            brew audit --strict --online "$formula"
+            brew install --formula "$formula"
+            brew test "$formula"
+          done
